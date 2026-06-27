@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import type { WeatherData } from '../types/weather';
-import { weatherConditions, regions } from '../data/mockWeather';
-import { fetchAllWeatherData, refreshSingleCityWeather } from '../services/weatherApi';
+import { regions } from '../data/mockWeather';
+import { fetchAllWeatherData, refreshSingleCityWeather, fetchWeatherDataForCity } from '../services/weatherApi';
 
 const WeatherTable = () => {
   const [data, setData] = useState<WeatherData[]>([]);
@@ -10,15 +10,8 @@ const WeatherTable = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState<string>('');
-  const [newRow, setNewRow] = useState<Omit<WeatherData, 'id'>>({
-    city: '',
-    region: '华北',
-    temperature: 20,
-    humidity: 60,
-    condition: '晴',
-    windSpeed: 10,
-    updateTime: new Date().toLocaleString('zh-CN')
-  });
+  const [newCityName, setNewCityName] = useState('');
+  const [addingCity, setAddingCity] = useState(false);
 
   useEffect(() => {
     loadWeatherData();
@@ -88,22 +81,41 @@ const WeatherTable = () => {
     ));
   };
 
-  const handleAddRow = () => {
-    if (!newRow.city.trim()) {
+  const handleAddRow = async () => {
+    if (!newCityName.trim()) {
       alert('请输入城市名称');
       return;
     }
-    const newId = data.length > 0 ? Math.max(...data.map(item => item.id)) + 1 : 1;
-    setData([...data, { ...newRow, id: newId }]);
-    setNewRow({
-      city: '',
-      region: '华北',
-      temperature: 20,
-      humidity: 60,
-      condition: '晴',
-      windSpeed: 10,
-      updateTime: new Date().toLocaleString('zh-CN')
-    });
+
+    setAddingCity(true);
+    
+    try {
+      const weatherData = await fetchWeatherDataForCity(newCityName.trim());
+      
+      if (weatherData) {
+        const newId = data.length > 0 ? Math.max(...data.map(item => item.id)) + 1 : 1;
+        const newRecord: WeatherData = {
+          id: newId,
+          city: newCityName.trim(),
+          region: weatherData.region || '未知',
+          temperature: weatherData.temperature,
+          humidity: weatherData.humidity,
+          condition: weatherData.condition,
+          windSpeed: weatherData.windSpeed,
+          updateTime: weatherData.updateTime
+        };
+        
+        setData([...data, newRecord]);
+        setNewCityName('');
+      } else {
+        alert(`无法获取"${newCityName}"的天气数据，请检查城市名称是否正确`);
+      }
+    } catch (err) {
+      console.error(err);
+      alert(`获取天气数据失败：${err instanceof Error ? err.message : '网络错误'}`);
+    } finally {
+      setAddingCity(false);
+    }
   };
 
   const getConditionIcon = (condition: string) => {
@@ -166,50 +178,29 @@ const WeatherTable = () => {
       ) : (
         <>
           <div className="add-row">
-            <h3>添加新记录</h3>
-            <div className="add-form">
+            <h3>📍 添加城市（自动获取真实天气）</h3>
+            <div className="add-form-simple">
               <input
                 type="text"
-                placeholder="城市名称"
-                value={newRow.city}
-                onChange={(e) => setNewRow({ ...newRow, city: e.target.value })}
+                placeholder="输入城市名称（如：太原、武汉、重庆）"
+                value={newCityName}
+                onChange={(e) => setNewCityName(e.target.value)}
+                onKeyPress={(e) => {
+                  if (e.key === 'Enter') {
+                    handleAddRow();
+                  }
+                }}
+                disabled={addingCity}
               />
-              <select
-                value={newRow.region}
-                onChange={(e) => setNewRow({ ...newRow, region: e.target.value })}
+              <button 
+                className="add-btn" 
+                onClick={handleAddRow}
+                disabled={addingCity || !newCityName.trim()}
               >
-                {regions.map(region => (
-                  <option key={region} value={region}>{region}</option>
-                ))}
-              </select>
-              <input
-                type="number"
-                placeholder="温度"
-                value={newRow.temperature}
-                onChange={(e) => setNewRow({ ...newRow, temperature: Number(e.target.value) })}
-              />
-              <input
-                type="number"
-                placeholder="湿度%"
-                value={newRow.humidity}
-                onChange={(e) => setNewRow({ ...newRow, humidity: Number(e.target.value) })}
-              />
-              <select
-                value={newRow.condition}
-                onChange={(e) => setNewRow({ ...newRow, condition: e.target.value })}
-              >
-                {weatherConditions.map(cond => (
-                  <option key={cond} value={cond}>{cond}</option>
-                ))}
-              </select>
-              <input
-                type="number"
-                placeholder="风速 km/h"
-                value={newRow.windSpeed}
-                onChange={(e) => setNewRow({ ...newRow, windSpeed: Number(e.target.value) })}
-              />
-              <button className="add-btn" onClick={handleAddRow}>添加</button>
+                {addingCity ? '获取中...' : '🔍 获取天气'}
+              </button>
             </div>
+            <p className="add-hint">💡 输入任意中英文城市名称，系统将自动从 wttr.in API 获取真实天气数据</p>
           </div>
 
           <div className="table-wrapper">
@@ -280,14 +271,11 @@ const WeatherTable = () => {
                     </td>
                     <td>
                       {editingId === item.id ? (
-                        <select
+                        <input
+                          type="text"
                           value={item.condition}
                           onChange={(e) => handleUpdateField(item.id, 'condition', e.target.value)}
-                        >
-                          {weatherConditions.map(cond => (
-                            <option key={cond} value={cond}>{cond}</option>
-                          ))}
-                        </select>
+                        />
                       ) : (
                         <span className="condition">{getConditionIcon(item.condition)} {item.condition}</span>
                       )}
